@@ -1,0 +1,72 @@
+import { Module } from '@nestjs/common';
+import { AppController } from './app.controller';
+import { AppService } from './app.service';
+import { AuthModule } from './auth/auth.module';
+import { UsersService } from './users/users.service';
+import { UsersController } from './users/users.controller';
+import { UsersModule } from './users/users.module';
+import { OrganizationsModule } from './organizations/organizations.module';
+import { MembershipsService } from './memberships/memberships.service';
+import { MembershipsController } from './memberships/memberships.controller';
+import { MembershipsModule } from './memberships/memberships.module';
+import { RolesModule } from './roles/roles.module';
+import { PermissionsService } from './permissions/permissions.service';
+import { PermissionsController } from './permissions/permissions.controller';
+import { PermissionsModule } from './permissions/permissions.module';
+import { SessionsModule } from './sessions/sessions.module';
+import { InvitationsService } from './invitations/invitations.service';
+import { InvitationsController } from './invitations/invitations.controller';
+import { InvitationsModule } from './invitations/invitations.module';
+import { PasswordResetModule } from './password-reset/password-reset.module';
+import { DbModule } from './db/db.module';
+import { validateEnv } from './common/config';
+import { ConfigModule } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthGuard } from './auth/auth.guard';
+import { HealthController } from './health/health.controller';
+import { MailModule } from './mail/mail.module';
+import { EmailVerificationModule } from './email-verification/email-verification.module';
+import { PermissionsGuard } from './permissions/permissions.guard';
+import { SessionsController } from './sessions/sessions.controller';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    DbModule,
+    MailModule,
+    PermissionsModule,
+    UsersModule,
+    SessionsModule,
+    AuthModule,
+    EmailVerificationModule,
+    PasswordResetModule,
+    OrganizationsModule,
+    RolesModule,
+    MembershipsModule,
+    InvitationsModule,
+  ],
+  controllers: [
+    AppController,
+    UsersController,
+    MembershipsController,
+    PermissionsController,
+    InvitationsController,
+    HealthController,
+    SessionsController,
+  ],
+  providers: [
+    AppService,
+    UsersService,
+    MembershipsService,
+    PermissionsService,
+    InvitationsService,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: PermissionsGuard },
+  ],
+})
+export class AppModule {}
