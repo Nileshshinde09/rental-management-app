@@ -3,7 +3,10 @@ import { and, eq, gt, desc, isNotNull, isNull, lt, ne, or } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import { DRIZZLE } from '../common/config';
 import type { DrizzleDB } from '../db/db.types';
-import { sessions, users } from '../db/schema';
+import {
+  sessions,
+  users,
+} from '../db/schema';
 import type { AuthContext } from '../auth/auth.types';
 
 const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -21,7 +24,9 @@ interface CreateSessionParams {
 export class SessionsService {
   private readonly logger = new Logger(SessionsService.name);
 
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB
+  ) {}
 
   private hashToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
@@ -137,7 +142,7 @@ export class SessionsService {
         ),
       );
   }
-
+  
   async setActiveOrganization(
     sessionId: string,
     organizationId: string | null,

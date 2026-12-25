@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import {
   Loader2,
@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   RefreshCw,
   Send,
+  UserCog,
   X,
 } from "lucide-react";
 import {
@@ -18,6 +19,7 @@ import {
   type Invitation,
 } from "@/lib/api/invitations";
 import { listRoles, type Role } from "@/lib/api/roles";
+import { listMembers, updateMemberRole, type Member } from "@/lib/api/members";
 import { ApiError } from "@/lib/api/client";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { EmptyState } from "@/components/dashboard/empty-state";
@@ -62,10 +64,8 @@ const inviteSchema = z.object({
 });
 
 const statusStyles: Record<string, string> = {
-  pending:
-    "bg-amber-500/15 text-amber-700 hover:bg-amber-500/15 dark:text-amber-400",
-  accepted:
-    "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400",
+  pending: "bg-amber-500/15 text-amber-700 hover:bg-amber-500/15 dark:text-amber-400",
+  accepted: "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400",
   revoked: "bg-muted text-muted-foreground hover:bg-muted",
   expired: "bg-muted text-muted-foreground hover:bg-muted",
 };
@@ -73,6 +73,7 @@ const statusStyles: Record<string, string> = {
 export default function InvitationsPage() {
   const [invitations, setInvitations] = useState<Invitation[] | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -83,15 +84,33 @@ export default function InvitationsPage() {
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteLoading, setInviteLoading] = useState(false);
 
+  // Change-role dialog for accepted invitations
+  const [roleEditInvitation, setRoleEditInvitation] = useState<Invitation | null>(null);
+  const [roleEditId, setRoleEditId] = useState("");
+  const [roleEditError, setRoleEditError] = useState<string | null>(null);
+  const [roleEditSaving, setRoleEditSaving] = useState(false);
+
+  const memberByEmail = useMemo(() => {
+    const map = new Map<string, Member>();
+    for (const m of members) map.set(m.email.toLowerCase(), m);
+    return map;
+  }, [members]);
+
   async function load() {
+    setError(null);
     try {
       const [inv, r] = await Promise.all([listInvitations(), listRoles()]);
       setInvitations(inv);
       setRoles(r);
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Failed to load invitations",
-      );
+      setError(err instanceof ApiError ? err.message : "Failed to load invitations");
+    }
+
+    // Members may 403 if the user lacks `members:read` — don't block invitations UI
+    try {
+      setMembers(await listMembers());
+    } catch {
+      setMembers([]);
     }
   }
 
@@ -155,6 +174,52 @@ export default function InvitationsPage() {
     }
   }
 
+  function openRoleEdit(inv: Invitation) {
+    const member = memberByEmail.get(inv.email.toLowerCase());
+    setRoleEditInvitation(inv);
+    // Prefer the member's live role, not the stale invitation snapshot
+    setRoleEditId(member?.roleId ?? inv.roleId);
+    setRoleEditError(null);
+  }
+
+  async function handleRoleEditSave() {
+    if (!roleEditInvitation || !roleEditId) return;
+    setRoleEditSaving(true);
+    setRoleEditError(null);
+
+    try {
+      let member = memberByEmail.get(roleEditInvitation.email.toLowerCase());
+
+      if (!member) {
+        // Fallback: fetch fresh members list in case local list is stale/empty
+        const fresh = await listMembers();
+        member = fresh.find(
+          (m) => m.email.toLowerCase() === roleEditInvitation.email.toLowerCase(),
+        );
+      }
+
+      if (!member) {
+        throw new Error(
+          "Member not found in this organization. They may not have joined yet.",
+        );
+      }
+
+      await updateMemberRole(member.id, roleEditId);
+      setRoleEditInvitation(null);
+      await load(); // reloads invitations + members → row shows new role
+    } catch (err) {
+      setRoleEditError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Failed to update role",
+      );
+    } finally {
+      setRoleEditSaving(false);
+    }
+  }
+
   return (
     <>
       <PageHeader
@@ -202,7 +267,15 @@ export default function InvitationsPage() {
             <TableBody>
               {invitations.map((inv) => {
                 const isBusy = busyId === inv.id;
-                const canAct = inv.status === "pending";
+                const isPending = inv.status === "pending";
+                const isAccepted = inv.status === "accepted";
+                const canAct = isPending || isAccepted;
+
+                const member = memberByEmail.get(inv.email.toLowerCase());
+                // ✅ For accepted invites, show the member's CURRENT role
+                const displayRoleName =
+                  isAccepted && member ? member.roleName : inv.roleName;
+
                 return (
                   <TableRow key={inv.id}>
                     <TableCell>
@@ -214,7 +287,7 @@ export default function InvitationsPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="secondary">{inv.roleName}</Badge>
+                      <Badge variant="secondary">{displayRoleName}</Badge>
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -236,6 +309,7 @@ export default function InvitationsPage() {
                               size="icon"
                               disabled={isBusy}
                               className="h-8 w-8"
+                              aria-label="Actions"
                             >
                               {isBusy ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -245,19 +319,27 @@ export default function InvitationsPage() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onClick={() => handleResend(inv.id)}
-                            >
-                              <RefreshCw className="mr-2 h-3.5 w-3.5" />
-                              Resend email
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
-                              onClick={() => handleRevoke(inv.id)}
-                            >
-                              <X className="mr-2 h-3.5 w-3.5" />
-                              Revoke
-                            </DropdownMenuItem>
+                            {isPending && (
+                              <>
+                                <DropdownMenuItem onClick={() => handleResend(inv.id)}>
+                                  <RefreshCw className="mr-2 h-3.5 w-3.5" />
+                                  Resend email
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="text-destructive focus:text-destructive"
+                                  onClick={() => handleRevoke(inv.id)}
+                                >
+                                  <X className="mr-2 h-3.5 w-3.5" />
+                                  Revoke
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                            {isAccepted && (
+                              <DropdownMenuItem onClick={() => openRoleEdit(inv)}>
+                                <UserCog className="mr-2 h-3.5 w-3.5" />
+                                Change role
+                              </DropdownMenuItem>
+                            )}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       )}
@@ -324,13 +406,71 @@ export default function InvitationsPage() {
                 Cancel
               </Button>
               <Button type="submit" disabled={inviteLoading}>
-                {inviteLoading && (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                )}
+                {inviteLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Send invitation
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Change role dialog */}
+      <Dialog
+        open={!!roleEditInvitation}
+        onOpenChange={(open) => !open && setRoleEditInvitation(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Change role</DialogTitle>
+            <DialogDescription>
+              Update the role for{" "}
+              <span className="font-medium text-foreground">
+                {roleEditInvitation?.email}
+              </span>
+              .
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            {roleEditError && (
+              <Alert variant="destructive">
+                <AlertDescription>{roleEditError}</AlertDescription>
+              </Alert>
+            )}
+
+            <div className="space-y-2">
+              <Label htmlFor="edit-role">Role</Label>
+              <Select value={roleEditId} onValueChange={setRoleEditId}>
+                <SelectTrigger id="edit-role">
+                  <SelectValue placeholder="Choose a role" />
+                </SelectTrigger>
+                <SelectContent>
+                  {roles.map((role) => (
+                    <SelectItem key={role.id} value={role.id}>
+                      {role.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setRoleEditInvitation(null)}
+              disabled={roleEditSaving}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleRoleEditSave}
+              disabled={roleEditSaving || !roleEditId}
+            >
+              {roleEditSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Save changes
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

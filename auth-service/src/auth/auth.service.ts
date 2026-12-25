@@ -127,7 +127,24 @@ export class AuthService {
     await this.sessions.setActiveOrganization(auth.sessionId, organizationId);
     return { activeOrganizationId: organizationId };
   }
-
+  async startSession(
+    userId: string,
+    meta: { ipAddress?: string; userAgent?: string },
+  ) {
+    const orgs = await this.listMemberships(userId);
+    const { token, expiresAt } = await this.sessions.create({
+      userId,
+      activeOrganizationId: orgs.length === 1 ? orgs[0].organizationId : null,
+      ...meta,
+    });
+    return {
+      token,
+      tokenType: 'Bearer' as const,
+      expiresAt,
+      user: await this.users.findOne(userId),
+      organizations: orgs,
+    };
+  }
   // Move this into a MembershipsService once that module exists
   private listMemberships(userId: string) {
     return this.db

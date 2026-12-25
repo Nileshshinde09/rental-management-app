@@ -153,8 +153,8 @@ export class InvitationsService {
 
   // ---------- invitee side (no organization needed) ----------
 
-  async listMine(userId: string) {
-    const email = await this.requireVerifiedEmail(userId);
+  async listMine(input_email: string) {
+    const email = await this.requireVerifiedEmail(input_email);
     return this.db
       .select({
         id: invitations.id,
@@ -239,14 +239,21 @@ export class InvitationsService {
     });
   }
 
-  // ---------- helpers ----------
+  private isUuid(value: string): boolean {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  }
 
-  private async requireVerifiedEmail(userId: string): Promise<string> {
+  private async requireVerifiedEmail(input: string): Promise<string> {
+    const condition = this.isUuid(input)
+      ? eq(users.id, input)
+      : eq(users.email, input.trim().toLowerCase());
+
     const [user] = await this.db
       .select({ email: users.email, emailVerifiedAt: users.emailVerifiedAt })
       .from(users)
-      .where(eq(users.id, userId))
+      .where(condition)
       .limit(1);
+
     if (!user) throw new NotFoundException('User not found');
     if (!user.emailVerifiedAt) {
       throw new ForbiddenException(

@@ -5,8 +5,9 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
-
+import { configDotenv } from 'dotenv';
 async function bootstrap() {
+  configDotenv();
   const isProd = process.env.NODE_ENV === 'production';
   const logLevels: LogLevel[] = isProd
     ? ['log', 'warn', 'error']

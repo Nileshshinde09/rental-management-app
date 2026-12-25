@@ -1,23 +1,20 @@
 "use client";
-
 import { useEffect, useState } from "react";
-import { Loader2, Plus, Shield, Pencil, Trash2 } from "lucide-react";
+import { Loader2, Plus, Shield, Pencil, Trash2, Lock } from "lucide-react";
 import {
-  createRole,
   deleteRole,
   listPermissions,
   listRoles,
-  updateRole,
   type Permission,
   type Role,
 } from "@/lib/api/roles";
 import { ApiError } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth-store";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { RoleFormDialog } from "@/components/dashboard/role-form-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Dialog,
   DialogContent,
@@ -26,33 +23,47 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 
-type DialogMode = "create" | "edit" | null;
+/** Owners and admins can manage roles; members cannot. */
+const MANAGE_ROLE_NAMES = new Set(["owner", "admin"]);
 
 export default function RolesPage() {
+  const organizations = useAuthStore((s) => s.organizations);
+  const activeOrgId = useAuthStore((s) => s.activeOrganizationId);
+  const activeOrg = organizations.find((o) => o.organizationId === activeOrgId);
+  const canManage = activeOrg ? MANAGE_ROLE_NAMES.has(activeOrg.role) : false;
+
   const [roles, setRoles] = useState<Role[] | null>(null);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [noAccess, setNoAccess] = useState(false);
 
-  const [dialogMode, setDialogMode] = useState<DialogMode>(null);
+  const [dialogMode, setDialogMode] = useState<"create" | "edit" | null>(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
-  const [roleName, setRoleName] = useState("");
-  const [roleDescription, setRoleDescription] = useState("");
-  const [selectedPermissions, setSelectedPermissions] = useState<Set<string>>(
-    new Set(),
-  );
-  const [formError, setFormError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Role | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function load() {
+    setError(null);
     try {
       const [r, p] = await Promise.all([listRoles(), listPermissions()]);
       setRoles(r);
       setPermissions(p);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load roles");
+      if (err instanceof ApiError) {
+        if (err.status === 403) {
+          setNoAccess(true);
+          setRoles([]);
+          return;
+        }
+        if (err.status === 401) {
+          setError("Your session has expired. Please sign in again.");
+          return;
+        }
+        setError(err.message);
+      } else {
+        setError("Failed to load roles");
+      }
     }
   }
 
@@ -61,86 +72,105 @@ export default function RolesPage() {
   }, []);
 
   function openCreate() {
-    setDialogMode("create");
     setEditingRole(null);
-    setRoleName("");
-    setRoleDescription("");
-    setSelectedPermissions(new Set());
-    setFormError(null);
+    setDialogMode("create");
   }
 
   function openEdit(role: Role) {
-    setDialogMode("edit");
     setEditingRole(role);
-    setRoleName(role.name);
-    setRoleDescription(role.description ?? "");
-    setSelectedPermissions(new Set(role.permissions));
-    setFormError(null);
+    setDialogMode("edit");
   }
 
-  function togglePermission(key: string) {
-    setSelectedPermissions((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  async function handleDialogSuccess() {
+    await load();
+    setEditingRole(null);
+    setDialogMode(null);
   }
 
-  async function handleSave() {
-    if (!roleName.trim()) {
-      setFormError("Role name is required");
-      return;
-    }
-
-    setSaving(true);
-    setFormError(null);
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
     try {
-      if (dialogMode === "create") {
-        await createRole({
-          name: roleName.trim(),
-          description: roleDescription.trim() || undefined,
-          permissionKeys: Array.from(selectedPermissions),
-        });
-      } else if (dialogMode === "edit" && editingRole) {
-        await updateRole(editingRole.id, {
-          name: roleName.trim(),
-          description: roleDescription.trim() || undefined,
-          permissionKeys: Array.from(selectedPermissions),
-        });
+      await deleteRole(deleteTarget.id);
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      setDeleteTarget(null);
+      if (err instanceof ApiError) {
+        if (err.status === 403) {
+          setError("You need admin permissions to delete roles.");
+        } else if (err.status === 409) {
+          setError(
+            "This role still has members assigned to it. Reassign them before deleting.",
+          );
+        } else if (err.status === 404) {
+          setError(
+            "Role not found — it may have been deleted by someone else.",
+          );
+          await load();
+        } else {
+          setError(err.message);
+        }
+      } else {
+        setError("Failed to delete role");
       }
-      setDialogMode(null);
-      await load();
-    } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : "Failed to save role");
     } finally {
-      setSaving(false);
+      setDeleting(false);
     }
   }
 
-  async function handleDelete(role: Role) {
-    setDeletingId(role.id);
-    try {
-      await deleteRole(role.id);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to delete role");
-    } finally {
-      setDeletingId(null);
-    }
+  // ─── No-access state (user lacks `roles:read` permission) ──────
+  if (noAccess) {
+    return (
+      <>
+        <PageHeader
+          title="Roles"
+          description="Define what each role can do in this organization."
+        />
+        <div className="rounded-xl border border-dashed border-border/60 bg-muted/20 p-12 text-center">
+          <span className="mx-auto inline-grid h-12 w-12 place-items-center rounded-full bg-muted">
+            <Lock className="h-5 w-5 text-muted-foreground" />
+          </span>
+          <h3 className="mt-4 text-sm font-medium">
+            You don&apos;t have access to roles
+          </h3>
+          <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
+            Ask an organization owner or admin to grant you the{" "}
+            <span className="font-mono">roles:read</span> permission.
+          </p>
+        </div>
+      </>
+    );
   }
 
   return (
     <>
       <PageHeader
         title="Roles"
-        description="Define what each role can do in this organization."
+        description={
+          canManage
+            ? "Define what each role can do in this organization."
+            : "View-only — you don't have permission to modify roles."
+        }
       >
-        <Button size="sm" onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" />
-          New role
-        </Button>
+        {canManage && (
+          <Button size="sm" onClick={openCreate}>
+            <Plus className="mr-2 h-4 w-4" />
+            New role
+          </Button>
+        )}
       </PageHeader>
+
+      {!canManage && !noAccess && (
+        <Alert className="mb-4">
+          <AlertDescription className="text-xs">
+            You can view roles but need{" "}
+            <span className="font-mono">roles:manage</span> to create, edit, or
+            delete them.
+          </AlertDescription>
+        </Alert>
+      )}
 
       {error && (
         <Alert variant="destructive" className="mb-4">
@@ -151,6 +181,24 @@ export default function RolesPage() {
       {roles === null ? (
         <div className="flex justify-center py-16">
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </div>
+      ) : roles.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border/60 bg-muted/20 p-12 text-center">
+          <span className="mx-auto inline-grid h-12 w-12 place-items-center rounded-full bg-muted">
+            <Shield className="h-5 w-5 text-muted-foreground" />
+          </span>
+          <h3 className="mt-4 text-sm font-medium">No roles yet</h3>
+          <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
+            {canManage
+              ? "Create a role to assign permissions to your team members."
+              : "Ask an admin to create roles for this organization."}
+          </p>
+          {canManage && (
+            <Button size="sm" className="mt-4" onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" />
+              Create role
+            </Button>
+          )}
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
@@ -179,13 +227,14 @@ export default function RolesPage() {
                     </p>
                   </div>
                 </div>
-                {!role.isSystem && (
+                {!role.isSystem && canManage && (
                   <div className="flex items-center gap-1">
                     <Button
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7"
                       onClick={() => openEdit(role)}
+                      aria-label={`Edit ${role.name}`}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
@@ -193,14 +242,10 @@ export default function RolesPage() {
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-destructive hover:text-destructive"
-                      onClick={() => handleDelete(role)}
-                      disabled={deletingId === role.id}
+                      onClick={() => setDeleteTarget(role)}
+                      aria-label={`Delete ${role.name}`}
                     >
-                      {deletingId === role.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Trash2 className="h-3.5 w-3.5" />
-                      )}
+                      <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
                 )}
@@ -230,91 +275,61 @@ export default function RolesPage() {
         </div>
       )}
 
+      {/* Create / Edit dialog — only rendered when user can manage */}
+      {canManage && (
+        <RoleFormDialog
+          open={dialogMode !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setDialogMode(null);
+              setEditingRole(null);
+            }
+          }}
+          mode={dialogMode === "edit" ? "edit" : "create"}
+          role={editingRole}
+          permissions={permissions}
+          onSuccess={handleDialogSuccess}
+        />
+      )}
+
+      {/* Delete confirmation */}
       <Dialog
-        open={dialogMode !== null}
-        onOpenChange={(open) => !open && setDialogMode(null)}
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>
-              {dialogMode === "create" ? "Create role" : "Edit role"}
-            </DialogTitle>
+            <DialogTitle>Delete {deleteTarget?.name}?</DialogTitle>
             <DialogDescription>
-              Choose a name and pick the permissions this role grants.
+              {(deleteTarget?.memberCount ?? 0) > 0 ? (
+                <>
+                  This role is assigned to{" "}
+                  <span className="font-medium text-foreground">
+                    {deleteTarget?.memberCount} member
+                    {deleteTarget?.memberCount === 1 ? "" : "s"}
+                  </span>
+                  . Reassign them before deleting.
+                </>
+              ) : (
+                "This action cannot be undone. Any users assigned to this role will need to be reassigned."
+              )}
             </DialogDescription>
           </DialogHeader>
-
-          <div className="space-y-4">
-            {formError && (
-              <Alert variant="destructive">
-                <AlertDescription>{formError}</AlertDescription>
-              </Alert>
-            )}
-
-            <div className="space-y-2">
-              <Label htmlFor="role-name">Name</Label>
-              <Input
-                id="role-name"
-                value={roleName}
-                onChange={(e) => setRoleName(e.target.value)}
-                disabled={saving}
-                autoFocus
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="role-description">Description (optional)</Label>
-              <Textarea
-                id="role-description"
-                value={roleDescription}
-                onChange={(e) => setRoleDescription(e.target.value)}
-                disabled={saving}
-                rows={2}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Permissions</Label>
-              <div className="max-h-60 space-y-1.5 overflow-y-auto rounded-md border border-border/60 p-3">
-                {permissions.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No permissions configured yet.
-                  </p>
-                ) : (
-                  permissions.map((perm) => (
-                    <label
-                      key={perm.key}
-                      className="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedPermissions.has(perm.key)}
-                        onChange={() => togglePermission(perm.key)}
-                        disabled={saving}
-                        className="mt-0.5"
-                      />
-                      <span className="min-w-0">
-                        <span className="block font-mono text-xs">{perm.key}</span>
-                        {perm.description && (
-                          <span className="block text-xs text-muted-foreground">
-                            {perm.description}
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogMode(null)}>
+            <Button
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={deleting}
+            >
               Cancel
             </Button>
-            <Button onClick={handleSave} disabled={saving}>
-              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {dialogMode === "create" ? "Create role" : "Save changes"}
+            <Button
+              variant="destructive"
+              onClick={handleDelete}
+              disabled={deleting || (deleteTarget?.memberCount ?? 0) > 0}
+            >
+              {deleting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Delete role
             </Button>
           </DialogFooter>
         </DialogContent>

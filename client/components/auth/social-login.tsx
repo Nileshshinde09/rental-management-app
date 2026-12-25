@@ -1,9 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-/* Inline SVGs — no react-icons / simple-icons needed */
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const INVITE_KEY = "tenancy.oauth.invite";
+
+/* ─── Brand icons (inline SVG, no react-icons) ─────────────────────────── */
 
 function GoogleIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
@@ -44,24 +49,42 @@ function AppleIcon(props: React.SVGProps<SVGSVGElement>) {
   );
 }
 
+/* ─── Providers config ─────────────────────────────────────────────────── */
+
 const providers = [
-  { id: "google", name: "Google", Icon: GoogleIcon },
-  { id: "facebook", name: "Facebook", Icon: FacebookIcon },
-  { id: "apple", name: "Apple", Icon: AppleIcon },
+  { id: "google", name: "Google", Icon: GoogleIcon, enabled: true },
+  { id: "facebook", name: "Facebook", Icon: FacebookIcon, enabled: true },
+  { id: "apple", name: "Apple", Icon: AppleIcon, enabled: false },
 ] as const;
 
 type ProviderId = (typeof providers)[number]["id"];
 
+/* ─── Component ────────────────────────────────────────────────────────── */
+
 export function SocialLoginButtons() {
+  const searchParams = useSearchParams();
+  const [busy, setBusy] = useState<ProviderId | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  function handleClick(id: ProviderId, name: string) {
-    // ─── DUMMY ──────────────────────────────────────────────────────────
-    // Replace with real OAuth flow when ready. For example:
-    //   window.location.href = `${process.env.NEXT_PUBLIC_API_URL}/auth/oauth/${id}`;
-    // ────────────────────────────────────────────────────────────────────
-    setFeedback(`${name} sign-in coming soon`);
-    setTimeout(() => setFeedback(null), 2500);
+  const inviteToken = searchParams.get("invite");
+
+  function handleClick(id: ProviderId, name: string, enabled: boolean) {
+    // Disabled provider — show a quiet hint instead of a redirect
+    if (!enabled) {
+      setFeedback(`${name} sign-in coming soon`);
+      setTimeout(() => setFeedback(null), 2500);
+      return;
+    }
+
+    setBusy(id);
+
+    // Preserve the invite token across the OAuth round-trip (browser navigates away)
+    if (inviteToken) {
+      sessionStorage.setItem(INVITE_KEY, inviteToken);
+    }
+
+    // Browser navigation to NestJS OAuth initiation — no fetch, so CORS doesn't apply
+    window.location.href = `${API_URL}/auth/${id}`;
   }
 
   return (
@@ -80,22 +103,27 @@ export function SocialLoginButtons() {
 
       {/* Buttons */}
       <div className="mt-6 grid grid-cols-3 gap-3">
-        {providers.map(({ id, name, Icon }) => (
+        {providers.map(({ id, name, Icon, enabled }) => (
           <Button
             key={id}
             type="button"
             variant="outline"
-            onClick={() => handleClick(id, name)}
+            onClick={() => handleClick(id, name, enabled)}
+            disabled={busy !== null}
             aria-label={`Continue with ${name}`}
             className="gap-2"
           >
-            <Icon className="h-4 w-4" />
+            {busy === id ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Icon className="h-4 w-4" />
+            )}
             <span className="text-sm">{name}</span>
           </Button>
         ))}
       </div>
 
-      {/* Inline feedback */}
+      {/* Inline feedback (for disabled providers) */}
       {feedback && (
         <p
           className="mt-3 text-center text-xs text-muted-foreground"

@@ -5,7 +5,7 @@ export type Role = {
   name: string;
   description: string | null;
   isSystem: boolean;
-  permissions: string[];
+  permissions: string[]; // permission keys
   memberCount: number;
 };
 

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { Loader2 } from "lucide-react";
 import { createOrganization } from "@/lib/api/organizations";
-import { switchOrganization } from "@/lib/api/auth";
+import { me, switchOrganization } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -71,6 +71,7 @@ export function CreateOrganizationForm() {
       // Best-effort: switch the session to the newly created org
       try {
         await switchOrganization(org.id);
+        await me();
       } catch {
         // Non-fatal — user can switch later
       }

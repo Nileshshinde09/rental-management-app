@@ -27,8 +27,19 @@ export async function createOrganization(input: {
   });
 }
 
-export async function listPendingInvitations(): Promise<PendingInvitation[]> {
-  return apiFetch("/invitations/mine");
+/**
+ * List pending invitations addressed to a given email.
+ * The email is passed as a path param — encode it so `+` and `@` survive.
+ */
+export async function listPendingInvitations(
+  email: string,
+): Promise<PendingInvitation[]> {
+  const path = `/invitations/mine/${encodeURIComponent(email.toLowerCase())}`;
+  const res = await apiFetch<
+    PendingInvitation[] | { data: PendingInvitation[] }
+  >(path);
+  // Handle both plain-array and wrapped responses defensively
+  return Array.isArray(res) ? res : (res as { data: PendingInvitation[] }).data;
 }
 
 export async function acceptInvitationById(
@@ -39,7 +50,6 @@ export async function acceptInvitationById(
     body: JSON.stringify({ invitationId }),
   });
 }
-
 export async function updateOrganization(
   orgId: string,
   input: { name?: string; slug?: string },

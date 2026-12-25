@@ -20,7 +20,7 @@ import { InvitationsModule } from './invitations/invitations.module';
 import { PasswordResetModule } from './password-reset/password-reset.module';
 import { DbModule } from './db/db.module';
 import { validateEnv } from './common/config';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthGuard } from './auth/auth.guard';
@@ -29,6 +29,10 @@ import { MailModule } from './mail/mail.module';
 import { EmailVerificationModule } from './email-verification/email-verification.module';
 import { PermissionsGuard } from './permissions/permissions.guard';
 import { SessionsController } from './sessions/sessions.controller';
+import { OAuthService } from './oauth/oauth.service';
+import { GoogleStrategy } from './oauth/google.strategy';
+import { FacebookStrategy } from './oauth/facebook.strategy';
+import { OAuthModule } from './oauth/oauth.module';
 
 @Module({
   imports: [
@@ -39,6 +43,7 @@ import { SessionsController } from './sessions/sessions.controller';
     PermissionsModule,
     UsersModule,
     SessionsModule,
+    OAuthModule,
     AuthModule,
     EmailVerificationModule,
     PasswordResetModule,
@@ -58,14 +63,29 @@ import { SessionsController } from './sessions/sessions.controller';
   ],
   providers: [
     AppService,
+    OAuthService,
+    {
+      provide: GoogleStrategy,
+      inject: [ConfigService],
+      useFactory: (c: ConfigService) =>
+        c.get('GOOGLE_CLIENT_ID') && c.get('GOOGLE_CLIENT_SECRET')
+          ? new GoogleStrategy(c)
+          : null,
+    },
+    {
+      provide: FacebookStrategy,
+      inject: [ConfigService],
+      useFactory: (c: ConfigService) =>
+        c.get('FACEBOOK_APP_ID') && c.get('FACEBOOK_APP_SECRET')
+          ? new FacebookStrategy(c)
+          : null,
+    },
     UsersService,
     MembershipsService,
     PermissionsService,
     InvitationsService,
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
-    { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionsGuard },
   ],
 })

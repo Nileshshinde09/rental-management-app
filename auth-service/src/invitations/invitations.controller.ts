@@ -14,8 +14,14 @@ import { CurrentOrg } from '../auth/decorators/current-org.decorator';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { PERMISSIONS } from '../permissions/permissions.constants';
 import { RequirePermission } from '../permissions/require-permission.decorator';
-import { acceptInvitationSchema, sendInvitationSchema } from './invitations.schemas';
-import type { AcceptInvitationDto, SendInvitationDto } from './invitations.schemas';
+import {
+  acceptInvitationSchema,
+  sendInvitationSchema,
+} from './invitations.schemas';
+import type {
+  AcceptInvitationDto,
+  SendInvitationDto,
+} from './invitations.schemas';
 import { InvitationsService } from './invitations.service';
 
 @Controller('invitations')
@@ -24,16 +30,17 @@ export class InvitationsController {
 
   // --- invitee side: declared first so "mine" can never be read as an id ---
 
-  @Get('mine')
-  mine(@CurrentAuth() auth: AuthContext) {
-    return this.invitations.listMine(auth.userId);
+  @Get('mine/:email')
+  mine(@Param('email') email: string) {
+    return this.invitations.listMine(email);
   }
 
   @Post('accept-by-id')
   @HttpCode(HttpStatus.OK)
   accept(
     @CurrentAuth() auth: AuthContext,
-    @Body(new ZodValidationPipe(acceptInvitationSchema)) dto: AcceptInvitationDto,
+    @Body(new ZodValidationPipe(acceptInvitationSchema))
+    dto: AcceptInvitationDto,
   ) {
     return this.invitations.acceptById(auth.userId, dto.invitationId);
   }

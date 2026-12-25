@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, ShieldAlert, Users } from "lucide-react";
+import { Loader2, Users } from "lucide-react";
 import {
   acceptInvitationById,
   listPendingInvitations,
@@ -11,6 +11,7 @@ import {
 } from "@/lib/api/organizations";
 import { switchOrganization } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth-store";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
@@ -18,22 +19,39 @@ type State = "loading" | "ready" | "error";
 
 export function JoinOrganizationPanel() {
   const router = useRouter();
+  const email = useAuthStore((s) => s.user?.email ?? null);
+  const hydrated = useAuthStore((s) => s.hydrated);
+
   const [state, setState] = useState<State>("loading");
   const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    listPendingInvitations()
+    // Wait for the auth store to hydrate and the user object to be available
+    if (!hydrated) return;
+    if (!email) {
+      setError("You must be signed in to view invitations.");
+      setState("error");
+      return;
+    }
+
+    setState("loading");
+    listPendingInvitations(email)
       .then((data) => {
         setInvitations(data);
         setState("ready");
       })
-      .catch(() => {
-        setError("Unable to load invitations. Please try again.");
+      .catch((err) => {
+        console.error("[JoinOrg] listPendingInvitations failed:", err);
+        setError(
+          err instanceof ApiError
+            ? `Unable to load invitations: ${err.message} (${err.status})`
+            : "Unable to load invitations. Please try again.",
+        );
         setState("error");
       });
-  }, []);
+  }, [hydrated, email]);
 
   async function handleAccept(invitation: PendingInvitation) {
     setAcceptingId(invitation.id);
@@ -61,7 +79,7 @@ export function JoinOrganizationPanel() {
           <p className="text-xs font-medium uppercase tracking-widest text-orange-600 dark:text-orange-400">
             Getting started
           </p>
-          <h1 className="mt-2 font-mono text-3xl font-normal tracking-tight">
+          <h1 className="mt-2 font-serif text-3xl font-normal tracking-tight">
             Join an organization
           </h1>
         </div>
@@ -79,7 +97,7 @@ export function JoinOrganizationPanel() {
           <p className="text-xs font-medium uppercase tracking-widest text-orange-600 dark:text-orange-400">
             Getting started
           </p>
-          <h1 className="mt-2 font-mono text-3xl font-normal tracking-tight">
+          <h1 className="mt-2 font-serif text-3xl font-normal tracking-tight">
             Join an organization
           </h1>
         </div>
@@ -98,7 +116,7 @@ export function JoinOrganizationPanel() {
             href="/onboarding/create-organization"
             className="font-medium text-foreground underline-offset-4 hover:underline"
           >
-            Or create a new organization
+            Or create a new workspace
           </Link>
         </p>
       </div>
@@ -112,7 +130,7 @@ export function JoinOrganizationPanel() {
           <p className="text-xs font-medium uppercase tracking-widest text-orange-600 dark:text-orange-400">
             Getting started
           </p>
-          <h1 className="mt-2 font-mono text-3xl font-normal tracking-tight">
+          <h1 className="mt-2 font-serif text-3xl font-normal tracking-tight">
             Join an organization
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -149,7 +167,7 @@ export function JoinOrganizationPanel() {
         <p className="text-xs font-medium uppercase tracking-widest text-orange-600 dark:text-orange-400">
           Getting started
         </p>
-        <h1 className="mt-2 font-mono text-3xl font-normal tracking-tight">
+        <h1 className="mt-2 font-serif text-3xl font-normal tracking-tight">
           Join an organization
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
@@ -212,10 +230,10 @@ export function JoinOrganizationPanel() {
 
       <p className="mt-6 text-center text-sm text-muted-foreground">
         <Link
-          href="/onboarding/create-organization"
+          href="/onboarding/create-workspace"
           className="font-medium text-foreground underline-offset-4 hover:underline"
         >
-          Or create a new organization
+          Or create a new workspace
         </Link>
       </p>
     </div>
