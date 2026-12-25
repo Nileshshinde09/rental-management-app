@@ -16,12 +16,14 @@ import {
   invitations,
   memberships,
   organizations,
+  outboxEvents,
   roles,
   users,
 } from '../db/schema';
 import { MailService } from '../mail/mail.service';
 import { PermissionsService } from '../permissions/permissions.service';
 import type { SendInvitationDto } from './invitations.schemas';
+import { RabbitMQPublisherService } from 'src/outbox-relay/rabbitmq-publisher.service';
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const inviter = alias(users, 'inviter');
@@ -113,7 +115,19 @@ export class InvitationsService {
       })
       .returning({ id: invitations.id });
 
-    await this.sendEmail(orgId, auth.userId, dto.email);
+    await this.db.insert(outboxEvents).values({
+      eventType: 'invitation.email.created',
+      routingKey: 'invitation.email.created',
+      payload: {
+        invitationId: created.id,
+        organizationId: orgId,
+        email: dto.email,
+        roleId: dto.roleId,
+        invitedBy: auth.userId,
+        expiresAt: new Date(Date.now() + INVITATION_TTL_MS).toISOString(),
+      },
+    });
+
     return (await this.query(orgId, created.id))[0];
   }
 
@@ -146,9 +160,25 @@ export class InvitationsService {
           isNull(invitations.revokedAt),
         ),
       )
-      .returning({ email: invitations.email });
+      .returning({
+        email: invitations.email,
+        id: invitations.id,
+        roleId: invitations.roleId,
+      });
     if (!row) throw new NotFoundException('Invitation not found');
-    await this.sendEmail(orgId, auth.userId, row.email);
+    await this.db.insert(outboxEvents).values({
+      eventType: 'invitation.email.created',
+      routingKey: 'invitation.email.created',
+      payload: {
+        invitationId: row.id,
+        organizationId: orgId,
+        email: row.email,
+        roleId: row.roleId,
+        invitedBy: auth.userId,
+        expiresAt: new Date(Date.now() + INVITATION_TTL_MS).toISOString(),
+      },
+    });
+    // await this.sendEmail(orgId, auth.userId, row.email);
   }
 
   // ---------- invitee side (no organization needed) ----------
@@ -240,7 +270,9 @@ export class InvitationsService {
   }
 
   private isUuid(value: string): boolean {
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      value,
+    );
   }
 
   private async requireVerifiedEmail(input: string): Promise<string> {

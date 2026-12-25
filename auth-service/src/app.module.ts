@@ -33,6 +33,8 @@ import { OAuthService } from './oauth/oauth.service';
 import { GoogleStrategy } from './oauth/google.strategy';
 import { FacebookStrategy } from './oauth/facebook.strategy';
 import { OAuthModule } from './oauth/oauth.module';
+import { OutboxRelayModule } from './outbox-relay/outbox-relay.module';
+import { RabbitMQPublisherService } from './outbox-relay/rabbitmq-publisher.service';
 
 @Module({
   imports: [
@@ -51,6 +53,7 @@ import { OAuthModule } from './oauth/oauth.module';
     RolesModule,
     MembershipsModule,
     InvitationsModule,
+    OutboxRelayModule,
   ],
   controllers: [
     AppController,
@@ -82,6 +85,7 @@ import { OAuthModule } from './oauth/oauth.module';
     },
     UsersService,
     MembershipsService,
+    RabbitMQPublisherService,
     PermissionsService,
     InvitationsService,
     { provide: APP_GUARD, useClass: AuthGuard },

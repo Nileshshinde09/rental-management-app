@@ -12,6 +12,7 @@ export const notificationChannel = pgEnum('notification_channel', [
 ]);
 export const outboundStatus = pgEnum('outbound_status', [
   'queued',
+  'processing',
   'sent',
   'delivered',
   'failed',

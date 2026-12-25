@@ -11,3 +11,4 @@ export * from './auth-tokens';
 export * from './outbox';
 export * from './platform';
 export * from './events';
+export * from './outbox-events';

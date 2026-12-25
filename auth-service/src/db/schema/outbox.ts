@@ -38,6 +38,7 @@ export const outboundMessages = pgTable(
     providerMessageId: varchar('provider_message_id', { length: 255 }),
     sentAt: tz('sent_at'),
     createdAt: tz('created_at').defaultNow().notNull(),
+    processingAt: tz('processing_at'),
   },
   (t) => [
     index('outbound_due_idx')
