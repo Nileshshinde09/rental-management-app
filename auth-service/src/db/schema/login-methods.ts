@@ -10,7 +10,7 @@ import {
 import { tz } from './columns';
 import { authProvider } from './enums';
 import { users } from './users';
-import { check } from 'zod';
+import { check } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 /** Google / Facebook logins linked to a user. */

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { AUTH_STRATEGIES, AuthStrategy } from "@/lib/utils";
 
 const schema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(255),
@@ -19,6 +20,7 @@ const schema = z.object({
     .string()
     .min(8, "Password must be at least 8 characters")
     .max(128, "Password is too long"),
+  register: z.enum(AUTH_STRATEGIES).default(AuthStrategy.CREDENTIALS),
 });
 
 type FieldErrors = Partial<Record<"name" | "email" | "password", string>>;
