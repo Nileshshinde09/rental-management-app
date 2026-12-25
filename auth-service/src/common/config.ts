@@ -2,8 +2,18 @@ import { z } from 'zod';
 
 export const DRIZZLE = Symbol('DRIZZLE');
 export const PG_POOL = Symbol('PG_POOL');
+export enum AuthStrategy {
+  CREDENTIALS = 'credentials',
+  GOOGLE = 'google',
+  META = 'meta',
+}
 
-const envSchema = z
+// Values array derived from the enum — single source of truth
+export const AUTH_STRATEGIES = Object.values(AuthStrategy) as [
+  AuthStrategy,
+  ...AuthStrategy[],
+];
+export const envSchema = z
   .object({
     NODE_ENV: z
       .enum(['development', 'test', 'production'])
@@ -27,6 +37,11 @@ const envSchema = z
     APP_URL: z.url().default('http://localhost:3000'),
     SMTP_URL: z.string().optional(), // e.g. smtps://user:pass@smtp.example.com:465
     MAIL_FROM: z.string().default('Tenancy <no-reply@localhost>'),
+    AUTH_STRATEGY: z
+      .string()
+      .default(AUTH_STRATEGIES.join(','))
+      .transform((v) => v.split(',').map((s) => s.trim()))
+      .pipe(z.array(z.enum(AUTH_STRATEGIES)).nonempty()),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && !env.SMTP_URL) {

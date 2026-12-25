@@ -14,6 +14,19 @@ services:
       - tenancy_auth_db:/var/lib/postgresql/data
     restart: unless-stopped
 
+  tenancy_core_db:
+      image: postgres:16-alpine
+      container_name: tenancy_core_db
+      environment:
+        POSTGRES_USER: core_user
+        POSTGRES_PASSWORD: core_password
+        POSTGRES_DB: tenancy_core_db
+      ports:
+        - "5433:5432"
+      volumes:
+        - tenancy_core_db:/var/lib/postgresql/data
+      restart: unless-stopped
+
   rabbitmq:
     image: rabbitmq:4-management-alpine
     container_name: tenancy-rabbitmq
@@ -30,3 +43,4 @@ services:
 volumes:
   tenancy_auth_db:
   rabbitmq_data:
+  tenancy_core_db:

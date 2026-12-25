@@ -6,9 +6,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { count, eq, ilike, or, sql } from 'drizzle-orm';
-import { DRIZZLE } from '../common/config';
+import { AuthStrategy, DRIZZLE } from '../common/config';
 import type { DrizzleDB } from '../db/db.types';
-import { users } from '../db/schema';
+import { authIdentities, users } from '../db/schema';
 import type {
   CreateUserDto,
   ListUsersQuery,
@@ -16,18 +16,20 @@ import type {
 } from './dto/user.schemas';
 import { hashPassword, verifyPassword } from './password.util';
 import { SessionsService } from 'src/sessions/sessions.service';
-import { EmailVerificationService } from 'src/email-verification/email-verification.service';
 
 // passwordHash is deliberately absent, so it can never leak through an API response
-const publicColumns = {
+export const publicColumns = {
   id: users.id,
   email: users.email,
   name: users.name,
   emailVerifiedAt: users.emailVerifiedAt,
   isActive: users.isActive,
+  phone: users.phone,
+  phoneVerifiedAt: users.phoneVerifiedAt,
+  deletionRequestedAt: users.deletionRequestedAt,
   createdAt: users.createdAt,
   updatedAt: users.updatedAt,
-};
+} as const;
 
 export type PublicUser = Omit<typeof users.$inferSelect, 'passwordHash'>;
 
@@ -43,13 +45,24 @@ export class UsersService {
     newPassword: string,
     keepSessionId: string,
   ) {
+    const [isCred] = await this.db
+      .select({ provider: authIdentities.provider })
+      .from(authIdentities)
+      .where(eq(authIdentities.userId, userId));
+    if (!isCred || isCred.provider !== AuthStrategy.CREDENTIALS)
+      throw new BadRequestException(
+        "Incorrect Auth Strategy or It's not present.",
+      );
     const [row] = await this.db
       .select({ passwordHash: users.passwordHash })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
     // 400, not 401: your apiFetch clears the local session on any 401
-    if (!row || !(await verifyPassword(currentPassword, row.passwordHash))) {
+    if (
+      !row ||
+      !(await verifyPassword(currentPassword, row.passwordHash as string))
+    ) {
       throw new BadRequestException('Current password is incorrect');
     }
     await this.db
@@ -64,10 +77,30 @@ export class UsersService {
   async create(dto: CreateUserDto): Promise<PublicUser> {
     const passwordHash = await hashPassword(dto.password);
     try {
-      const [user] = await this.db
-        .insert(users)
-        .values({ email: dto.email, name: dto.name, passwordHash })
-        .returning(publicColumns);
+      const user = await this.db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(users)
+          .values({
+            email: dto.email,
+            name: dto.name,
+            passwordHash,
+          })
+          .returning(publicColumns);
+
+        if (!created) {
+          throw new Error('Failed to insert user');
+        }
+
+        await tx.insert(authIdentities).values({
+          email: dto.email,
+          provider: dto.strategy,
+          providerUserId: null,
+          userId: created.id,
+        });
+
+        return created;
+      });
+
       return user;
     } catch (err) {
       throw this.mapDbError(err);

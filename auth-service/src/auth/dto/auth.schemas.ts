@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { AUTH_STRATEGIES, AuthStrategy } from 'src/common/config';
 
 export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email()),
   password: z.string().min(1).max(128),
+  strategy: z.enum(AUTH_STRATEGIES).default(AuthStrategy.JWT),
 });
 
 export const switchOrganizationSchema = z.object({

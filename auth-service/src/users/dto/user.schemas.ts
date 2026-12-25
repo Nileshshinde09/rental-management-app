@@ -1,3 +1,4 @@
+import { AUTH_STRATEGIES, AuthStrategy } from 'src/common/config';
 import { z } from 'zod';
 
 // trims, lowercases, then validates, so "  A@X.com " becomes "a@x.com"
@@ -7,6 +8,7 @@ export const createUserSchema = z.object({
   email: emailSchema,
   name: z.string().trim().min(1).max(255),
   password: z.string().min(8).max(128),
+  strategy: z.enum(AUTH_STRATEGIES).default(AuthStrategy.CREDENTIALS),
 });
 
 export const updateUserSchema = z

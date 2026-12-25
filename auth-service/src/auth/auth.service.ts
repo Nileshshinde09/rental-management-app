@@ -2,11 +2,12 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  NotImplementedException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
-import { DRIZZLE } from '../common/config';
+import { AuthStrategy, DRIZZLE, envSchema } from '../common/config';
 import type { DrizzleDB } from '../db/db.types';
 import { memberships, organizations, roles } from '../db/schema';
 import { SessionsService } from '../sessions/sessions.service';
@@ -35,35 +36,51 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, meta: { ipAddress?: string; userAgent?: string }) {
-    const user = await this.users.findForAuth(dto.email);
+    switch (dto.strategy) {
+      case AuthStrategy.CREDENTIALS: {
+        const user = await this.users.findForAuth(dto.email);
+        const valid = user
+          ? await verifyPassword(dto.password, user.passwordHash as string)
+          : await verifyPassword(dto.password, await this.dummyHash).then(
+              () => false,
+            );
 
-    const valid = user
-      ? await verifyPassword(dto.password, user.passwordHash)
-      : await verifyPassword(dto.password, await this.dummyHash).then(
-          () => false,
+        if (!user || !valid || !user.isActive) {
+          throw new UnauthorizedException('Invalid email or password');
+        }
+
+        const orgs = await this.listMemberships(user.id);
+        const { token, expiresAt } = await this.sessions.create({
+          userId: user.id,
+          activeOrganizationId:
+            orgs.length === 1 ? orgs[0].organizationId : null,
+          ...meta,
+        });
+
+        void this.sessions.purgeStale().catch(() => undefined);
+
+        return {
+          token,
+          tokenType: 'Bearer' as const,
+          expiresAt,
+          user: await this.users.findOne(user.id),
+          organizations: orgs,
+        };
+      }
+
+      case AuthStrategy.GOOGLE:
+        throw new NotImplementedException(
+          'Google login is not implemented yet',
         );
 
-    if (!user || !valid || !user.isActive) {
-      throw new UnauthorizedException('Invalid email or password');
+      case AuthStrategy.META:
+        throw new NotImplementedException('Meta login is not implemented yet');
+
+      default: {
+        const _exhaustive: never = dto.strategy;
+        throw new Error(`Unhandled auth strategy: ${String(_exhaustive)}`);
+      }
     }
-
-    // If the user belongs to exactly one organization, start the session inside it
-    const orgs = await this.listMemberships(user.id);
-    const { token, expiresAt } = await this.sessions.create({
-      userId: user.id,
-      activeOrganizationId: orgs.length === 1 ? orgs[0].organizationId : null,
-      ...meta,
-    });
-
-    void this.sessions.purgeStale().catch(() => undefined);
-
-    return {
-      token,
-      tokenType: 'Bearer' as const,
-      expiresAt,
-      user: await this.users.findOne(user.id),
-      organizations: orgs,
-    };
   }
 
   async logout(auth: AuthContext): Promise<void> {
